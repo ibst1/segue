@@ -27,7 +27,7 @@ const DEFAULTS = {
   markPopup: false,     // add "(Popup)" to the title of tabs in popup windows
   catchExternal: false, // move links opened from other programs to quickTarget
   sameSite: false,      // ...or to a window that already has a tab on that site
-  ownWindow: ''         // addresses (one per line) that always get a window of their own
+  ownWindow: ''         // addresses (one per line) whose tabs always get a window of their own
 };
 
 // Options persist across restarts (sync), names do not (session).
@@ -253,8 +253,9 @@ async function openInNamed(name, url, override) {
 chrome.tabs.onCreated.addListener(async (tab) => {
   const o = await getOptions();
   // an address that gets a window of its own is not gathered with its site
-  if (ownWindowMatch(tab.pendingUrl || tab.url || '', o.ownWindow)) {
-    separate(tab);
+  const own = ownWindowMatch(tab.pendingUrl || tab.url || '', o.ownWindow);
+  if (own) {
+    separate(tab, own);
     return;
   }
   const byName = o.catchExternal && o.quickTarget;
@@ -284,41 +285,61 @@ chrome.tabs.onCreated.addListener(async (tab) => {
 });
 
 // ── Own window ──────────────────────────────────────────────────────────────
-// Addresses listed in the options never share a window with other tabs: a tab
-// that opens on one, or navigates to one, is moved out into a new window. A
+// Addresses listed in the options never share a window with other pages: a tab
+// that opens on one, or navigates to one, is moved to the window that holds
+// that address's tabs - one window per line of the list, made on first use. A
 // window is what the rest of the desk can handle - DalSegno places it by its
-// title, Glissando shows it on the other PC - while a tab inside a window with
-// others cannot be moved anywhere (Scout, 2026-12-08).
+// title, Glissando shows it on the other PC - while a tab among others cannot
+// be moved anywhere (Scout, 2026-12-08). One window for all of an address's
+// tabs, not one per tab: LIMS assistant opens record after record in Scout.
 //
 // A line is an address with or without http(s)://, matched from the start of
 // the tab's address; * stands for anything. Case does not matter.
-function ownWindowMatch(url, list) {
-  if (!list || !/^https?:/i.test(url)) return false;
-  const bare = url.replace(/^https?:\/\//i, '').toLowerCase();
-  for (let line of String(list).split(/\r?\n/)) {
-    line = line.trim().replace(/^https?:\/\//i, '').toLowerCase();
-    if (!line) continue;
-    if (line.includes('*')) {
-      const re = new RegExp('^' + line.split('*')
-        .map(s => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*'));
-      if (re.test(bare)) return true;
-    } else if (bare.startsWith(line)) return true;
-  }
-  return false;
+function ownWindowLines(list) {
+  return String(list || '').split(/\r?\n/)
+    .map(l => l.trim().replace(/^https?:\/\//i, '').toLowerCase())
+    .filter(Boolean);
 }
 
-const separating = new Set();   // tab ids being moved out, so a burst of events moves each once
+function lineMatches(line, url) {
+  if (!/^https?:/i.test(url || '')) return false;
+  const bare = url.replace(/^https?:\/\//i, '').toLowerCase();
+  if (!line.includes('*')) return bare.startsWith(line);
+  const re = new RegExp('^' + line.split('*')
+    .map(s => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*'));
+  return re.test(bare);
+}
 
-// Move the tab into a window of its own, unless it is alone already or sits in
-// a popup (which has no other tabs by nature).
-async function separate(tab) {
+// The list line that url falls under, or null.
+function ownWindowMatch(url, list) {
+  return ownWindowLines(list).find(line => lineMatches(line, url)) || null;
+}
+
+const separating = new Set();   // tab ids being moved, so a burst of events moves each once
+
+// Put the tab in the window of its line: where it is, if every tab there falls
+// under the same line; else into another normal window that holds only that
+// line's tabs; else into a new window. Popups are left alone.
+async function separate(tab, line) {
   if (separating.has(tab.id)) return;
   separating.add(tab.id);
   try {
-    const win = await chrome.windows.get(tab.windowId, { populate: true });
-    if (win.type !== 'normal' || (win.tabs || []).length <= 1) return;
-    await chrome.windows.create({ tabId: tab.id, focused: true });
-    console.log('[Segue] own window for', tab.pendingUrl || tab.url);
+    const url = t => t.pendingUrl || t.url || '';
+    const only = w => w.type === 'normal' && (w.tabs || []).length > 0
+      && w.tabs.every(t => t.id === tab.id || lineMatches(line, url(t)));
+    const wins = await chrome.windows.getAll({ populate: true });
+    const own = wins.find(w => w.id === tab.windowId);
+    if (!own || own.type !== 'normal' || only(own)) return;
+    const home = wins.find(w => w.id !== tab.windowId && only(w));
+    if (home) {
+      await chrome.tabs.move(tab.id, { windowId: home.id, index: -1 });
+      await chrome.tabs.update(tab.id, { active: true });
+      await chrome.windows.update(home.id, { focused: true });
+      console.log('[Segue] own window', home.id, 'for', url(tab));
+    } else {
+      await chrome.windows.create({ tabId: tab.id, focused: true });
+      console.log('[Segue] new own window for', url(tab));
+    }
   } catch (err) {
     console.warn('[Segue] could not give the tab its own window:', err);
   } finally {
@@ -479,7 +500,10 @@ chrome.tabs.onAttached.addListener(scheduleSync);
 chrome.tabs.onDetached.addListener(scheduleSync);
 chrome.tabs.onUpdated.addListener((id, change, tab) => {
   if (change.url)
-    getOptions().then(o => { if (ownWindowMatch(change.url, o.ownWindow)) separate(tab); });
+    getOptions().then(o => {
+      const own = ownWindowMatch(change.url, o.ownWindow);
+      if (own) separate(tab, own);
+    });
   if (change.title) scheduleRebuild();
   // a finished navigation means a fresh content script with nothing applied yet
   if (change.status === 'complete') syncTitles();

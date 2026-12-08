@@ -71,7 +71,8 @@ you follow the tab: it is activated and its window raised.
 
 **Addresses that always open in a window of their own** (one per line, with or
 without `https://`, matched from the start, `*` for anything): a tab that opens
-on such an address, or navigates to one, is moved out into a new window. A
+on such an address, or navigates to one, is moved to that address's own window:
+one window per line, holding only its tabs, made when first needed. A
 window is what DalSegno can place and Glissando can show on the other PC; a tab
 among others cannot be. It takes precedence over the two link-catching switches.
 
