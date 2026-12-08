@@ -294,14 +294,21 @@ chrome.tabs.onCreated.addListener(async (tab) => {
 // tabs, not one per tab: LIMS assistant opens record after record in Scout.
 //
 // A line is an address with or without http(s)://, matched from the start of
-// the tab's address; * stands for anything. Case does not matter.
+// the tab's address; * stands for anything. Case does not matter. A name in
+// front, "Scout = mtcmdpgm01.lund.skane.se", names the window: with "Show the
+// window name in the title bar" on, its title ends in [Scout], which is what a
+// window manager rule can match on whatever page is showing.
 function ownWindowLines(list) {
-  return String(list || '').split(/\r?\n/)
-    .map(l => l.trim().replace(/^https?:\/\//i, '').toLowerCase())
-    .filter(Boolean);
+  return String(list || '').split(/\r?\n/).map(l => {
+    const m = l.match(/^\s*([^=]+?)\s*=\s*(.+)$/);
+    const name = m ? m[1] : '';
+    const addr = (m ? m[2] : l).trim().replace(/^https?:\/\//i, '').toLowerCase();
+    return addr ? { name, addr } : null;
+  }).filter(Boolean);
 }
 
-function lineMatches(line, url) {
+function lineMatches(entry, url) {
+  const line = entry.addr;
   if (!/^https?:/i.test(url || '')) return false;
   const bare = url.replace(/^https?:\/\//i, '').toLowerCase();
   if (!line.includes('*')) return bare.startsWith(line);
@@ -310,7 +317,7 @@ function lineMatches(line, url) {
   return re.test(bare);
 }
 
-// The list line that url falls under, or null.
+// The list entry ({ name, addr }) that url falls under, or null.
 function ownWindowMatch(url, list) {
   return ownWindowLines(list).find(line => lineMatches(line, url)) || null;
 }
@@ -327,18 +334,28 @@ async function separate(tab, line) {
     const url = t => t.pendingUrl || t.url || '';
     const only = w => w.type === 'normal' && (w.tabs || []).length > 0
       && w.tabs.every(t => t.id === tab.id || lineMatches(line, url(t)));
+    const names = await loadNames();
+    // a window already carrying the line's name is its home, whatever it holds
+    const named = w => line.name && names[String(w.id)] === line.name;
     const wins = await chrome.windows.getAll({ populate: true });
     const own = wins.find(w => w.id === tab.windowId);
-    if (!own || own.type !== 'normal' || only(own)) return;
-    const home = wins.find(w => w.id !== tab.windowId && only(w));
+    if (!own || own.type !== 'normal') return;
+    if (named(own) || only(own)) {
+      if (line.name && !named(own)) await setName(own.id, line.name);
+      return;
+    }
+    const home = wins.find(w => w.id !== tab.windowId && named(w))
+      || wins.find(w => w.id !== tab.windowId && only(w));
     if (home) {
+      if (line.name && !named(home)) await setName(home.id, line.name);
       await chrome.tabs.move(tab.id, { windowId: home.id, index: -1 });
       await chrome.tabs.update(tab.id, { active: true });
       await chrome.windows.update(home.id, { focused: true });
       console.log('[Segue] own window', home.id, 'for', url(tab));
     } else {
-      await chrome.windows.create({ tabId: tab.id, focused: true });
-      console.log('[Segue] new own window for', url(tab));
+      const win = await chrome.windows.create({ tabId: tab.id, focused: true });
+      if (line.name) await setName(win.id, line.name);
+      console.log('[Segue] new own window', line.name || '', 'for', url(tab));
     }
   } catch (err) {
     console.warn('[Segue] could not give the tab its own window:', err);

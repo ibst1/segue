@@ -72,7 +72,10 @@ you follow the tab: it is activated and its window raised.
 **Addresses that always open in a window of their own** (one per line, with or
 without `https://`, matched from the start, `*` for anything): a tab that opens
 on such an address, or navigates to one, is moved to that address's own window:
-one window per line, holding only its tabs, made when first needed. A
+one window per line, holding only its tabs, made when first needed. A name in
+front (`Scout = mtcmdpgm01.lund.skane.se`) names that window, so with *Show the
+window name in the title bar* on its title ends in `[Scout]`. Lines with the
+same name share one window. A
 window is what DalSegno can place and Glissando can show on the other PC; a tab
 among others cannot be. It takes precedence over the two link-catching switches.
 

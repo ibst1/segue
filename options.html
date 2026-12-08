@@ -83,13 +83,16 @@
     <label for="ownWindow">Addresses that always open in a window of their own</label>
   </div>
   <textarea id="ownWindow" rows="4" style="width:100%;font:inherit;padding:4px 6px;box-sizing:border-box"
-    placeholder="mtcmdpgm01.lund.skane.se/scout&#10;*.example.org/report*"></textarea>
+    placeholder="Scout = mtcmdpgm01.lund.skane.se&#10;Scout = scout/&#10;*.example.org/report*"></textarea>
   <p class="help">One per line, with or without <b>https://</b>; matched from the
     start of the address, <b>*</b> stands for anything. A tab that opens on such
     an address, or navigates to one, is moved to that address's own window
     &mdash; one window per line, holding only its tabs, made when first needed
     &mdash; which a window manager can then place, or Glissando show on the
-    other PC. Takes precedence over the two link-catching switches above.</p>
+    other PC. A name in front, <b>Scout = mtcmdpgm01.lund.skane.se</b>, names
+    that window, so with <i>Show the window name in the title bar</i> on its
+    title ends in <b>[Scout]</b> &mdash; something to match on whatever page is
+    showing. Lines with the same name share one window. Takes precedence over the two link-catching switches above.</p>
 
   <h2>Window title</h2>
 
