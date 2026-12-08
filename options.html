@@ -19,6 +19,9 @@
     input[type=text] { width: 180px; max-width: 45%; font: inherit; padding: 4px 6px;
       background: #141414; color: #e6e6e6; border: 1px solid #3a3a3a;
       border-radius: 3px; }
+    textarea { width: 100%; box-sizing: border-box; font: 12.5px Consolas, monospace;
+      padding: 4px 6px; background: #141414; color: #e6e6e6;
+      border: 1px solid #3a3a3a; border-radius: 3px; margin: 0 0 4px; }
     #saved { font-size: 11px; color: #6ea86e; height: 14px; margin-top: 10px; }
   </style>
 </head>
@@ -76,6 +79,18 @@
     it opened in already has one, it stays; if several windows do, the one
     used most recently wins. When no window has the site, the switch above
     applies, if on. Works on its own.</p>
+
+  <h2>A window of their own</h2>
+
+  <textarea id="ownWindows" rows="4" spellcheck="false"
+    placeholder="Scout = mtcmdpgm01.lund.skane.se/onkogenetik/"></textarea>
+  <p class="help">One address per line, optionally preceded by a name and
+    <b>=</b>. A tab whose address starts with one is split off from the window
+    it opened in and kept in a window of its own with the others of that line
+    &mdash; whatever opened it, and also when a tab navigates there. The window
+    is created the first time; popups are left alone. With a name, the window
+    is given it, so with <b>Show the window name in the title bar</b> its title
+    ends in <b>[Name]</b> and a window manager can find and move it.</p>
 
   <h2>Window title</h2>
 

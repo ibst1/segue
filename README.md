@@ -87,6 +87,19 @@ focus. If the tab's own window already has the site it stays; among several
 windows the one with the most recently used matching tab wins. With no match,
 *Catch links opened from other programs* applies if it is on.
 
+**A window of their own** takes a list of addresses, one per line, optionally
+named: `Scout = mtcmdpgm01.lund.skane.se/onkogenetik/`. A tab whose address
+starts with one is split off from the window it opened in and gathered with the
+others of that line in a window of their own — whatever opened it (another
+program, a link inside the browser, a script), and also when a tab navigates
+there. The window is created the first time and found again afterwards; after a
+restart a window holding only such tabs is adopted. Popups are left alone. With
+a name the window is named like one from the toolbar, so with *Show the window
+name in the title bar* its title ends in `[Scout]`. That is what lets a window
+manager (DalSegno) find the window and move or mirror it as a unit: mixed in
+with other tabs, its title is whatever tab happens to be active. A listed
+address takes precedence over *Keep links from other programs with their site*.
+
 ## What it cannot do
 
 Edge's own **Name window** is invisible to it. `chrome.windows` gives a window's

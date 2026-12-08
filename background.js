@@ -26,7 +26,8 @@ const DEFAULTS = {
   urlMode: 'off',       // also show the address there: "off" | "host" | "full"
   markPopup: false,     // add "(Popup)" to the title of tabs in popup windows
   catchExternal: false, // move links opened from other programs to quickTarget
-  sameSite: false       // ...or to a window that already has a tab on that site
+  sameSite: false,      // ...or to a window that already has a tab on that site
+  ownWindows: ''        // one per line, "[Name =] address": a window of their own
 };
 
 // Options persist across restarts (sync), names do not (session).
@@ -256,6 +257,8 @@ chrome.tabs.onCreated.addListener(async (tab) => {
   if (tab.openerTabId !== undefined || !tab.active) return;
   const url = tab.pendingUrl || tab.url || '';
   if (!/^https?:/i.test(url)) return;
+  // an address with a window of its own goes there instead (see below)
+  if (ownEntryFor(o, url)) return;
 
   let targetId = o.sameSite ? await windowWithSite(tab, url) : null;
   if (targetId === null && byName) {
@@ -299,6 +302,177 @@ async function windowWithSite(tab, url) {
     best ? 'window ' + best.windowId : 'no other window has it');
   return best ? best.windowId : null;
 }
+
+// ── Addresses with a window of their own ─────────────────────────────────────
+// Some web apps open one record after another (Scout, from LIMS assistant or
+// from a link in another intranet page). Left alone, each record lands as a tab
+// in whatever window it was opened from, mixed in with unrelated tabs, and that
+// window's title is whichever tab happens to be active - so nothing outside the
+// browser (a window manager, a rule that mirrors a window to another PC) can
+// tell it apart or move it as a unit.
+//
+// Listed addresses therefore get a window of their own: a tab whose address
+// starts with one is split off from the window it opened in and gathered with
+// the others of the same entry. The window is created the first time and found
+// again afterwards; a window holding only such tabs is adopted after a restart.
+// An entry may carry a name ("Scout = mtcmdpgm01.lund.skane.se/onkogenetik/"),
+// given to the window like one set from the toolbar, so that with "Show the
+// window name in the title bar" the window title ends in [Scout].
+//
+// Unlike "keep with their site" this applies to every tab, whatever opened it,
+// and also when a tab navigates to such an address.
+const OWN_KEY = 'ownWindows';
+
+// "Name = address" or "address"; the scheme is optional and ignored.
+function parseOwnWindows(text) {
+  const out = [];
+  for (const raw of String(text || '').split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) continue;
+    const eq = line.indexOf('=');
+    // "=" inside an address (a query) is not a name: names come first and
+    // contain no "/" or "."
+    let name = '', addr = line;
+    if (eq > 0 && !/[/.]/.test(line.slice(0, eq))) {
+      name = line.slice(0, eq).trim();
+      addr = line.slice(eq + 1).trim();
+    }
+    addr = addr.replace(/^https?:\/\//i, '').toLowerCase();
+    if (addr) out.push({ key: addr, name, prefix: addr });
+  }
+  return out;
+}
+
+function bareUrl(url) {
+  return String(url || '').replace(/^https?:\/\//i, '').toLowerCase();
+}
+
+// The entry a url belongs to, or null. The longest prefix wins, so a specific
+// entry can sit beside a broad one.
+function ownEntryFor(o, url) {
+  if (!/^https?:/i.test(url || '')) return null;
+  const u = bareUrl(url);
+  let best = null;
+  for (const e of parseOwnWindows(o.ownWindows))
+    if (u.startsWith(e.prefix) && (!best || e.prefix.length > best.prefix.length))
+      best = e;
+  return best;
+}
+
+async function loadOwn() {
+  try { return (await chrome.storage.session.get(OWN_KEY))[OWN_KEY] || {}; }
+  catch { return {}; }
+}
+
+async function saveOwn(map) {
+  try { await chrome.storage.session.set({ [OWN_KEY]: map }); } catch { /* ignore */ }
+}
+
+// The window kept for an entry: the remembered one if it is still a normal
+// window, else a normal window whose tabs all belong to the entry (adopted -
+// ids do not survive a restart, the window does).
+async function ownWindowOf(entry, o, exceptTabId) {
+  const map = await loadOwn();
+  const id = map[entry.key];
+  if (id !== undefined) {
+    try {
+      const w = await chrome.windows.get(id);
+      if (w.type === 'normal') return id;
+    } catch { /* closed */ }
+  }
+  let wins = [];
+  try { wins = await chrome.windows.getAll({ populate: true, windowTypes: ['normal'] }); }
+  catch { return null; }
+  for (const w of wins) {
+    const tabs = (w.tabs || []).filter(t => t.id !== exceptTabId);
+    if (tabs.length && tabs.every(t => {
+      const e = ownEntryFor(o, t.pendingUrl || t.url);
+      return e && e.key === entry.key;
+    })) {
+      map[entry.key] = w.id;
+      await saveOwn(map);
+      return w.id;
+    }
+  }
+  return null;
+}
+
+async function claimOwnWindow(entry, windowId) {
+  const map = await loadOwn();
+  map[entry.key] = windowId;
+  await saveOwn(map);
+  if (entry.name) {
+    const names = await loadNames();
+    if (!names[String(windowId)]) await setName(windowId, entry.name);
+  }
+}
+
+const ownBusy = new Set();   // tabs being moved: their own events must not recurse
+
+async function gatherOwn(tab, url) {
+  if (!tab || tab.id === undefined || ownBusy.has(tab.id)) return;
+  const o = await getOptions();
+  const entry = ownEntryFor(o, url);
+  if (!entry) return;
+  let here;
+  try { here = await chrome.windows.get(tab.windowId, { populate: true }); }
+  catch { return; }
+  // popups (sign-in dialogs, an app's own small windows) stay as they are
+  if (here.type !== 'normal') return;
+
+  ownBusy.add(tab.id);
+  try {
+    const target = await ownWindowOf(entry, o, tab.id);
+    if (target === tab.windowId) return;
+    // a window of its own already: this one, if nothing else is in it
+    if (target === null && (here.tabs || []).length === 1) {
+      await claimOwnWindow(entry, here.id);
+      return;
+    }
+    const follow = !!tab.active;
+    if (target === null) {
+      const win = await chrome.windows.create({ tabId: tab.id, focused: follow });
+      await claimOwnWindow(entry, win.id);
+      console.log('[Segue] own window for', entry.key, '-> new window', win.id);
+      return;
+    }
+    await chrome.tabs.move(tab.id, { windowId: target, index: -1 });
+    if (follow) {
+      await chrome.tabs.update(tab.id, { active: true });
+      await chrome.windows.update(target, { focused: true });
+    }
+    console.log('[Segue] own window for', entry.key, '-> window', target);
+  } catch (err) {
+    console.warn('[Segue] could not gather tab into its own window:', err);
+  } finally {
+    ownBusy.delete(tab.id);
+  }
+}
+
+// One at a time: two records opened together must not each create a window.
+let ownQueue = Promise.resolve();
+function queueGather(tabId, url) {
+  ownQueue = ownQueue.then(async () => {
+    let tab;
+    try { tab = await chrome.tabs.get(tabId); } catch { return; }   // closed meanwhile
+    await gatherOwn(tab, url);
+  }).catch(() => {});
+}
+
+chrome.tabs.onCreated.addListener((tab) => {
+  const url = tab.pendingUrl || tab.url || '';
+  if (url) queueGather(tab.id, url);
+});
+chrome.tabs.onUpdated.addListener((id, change) => {
+  if (change.url) queueGather(id, change.url);
+});
+chrome.windows.onRemoved.addListener(async (windowId) => {
+  const map = await loadOwn();
+  let changed = false;
+  for (const k of Object.keys(map))
+    if (map[k] === windowId) { delete map[k]; changed = true; }
+  if (changed) await saveOwn(map);
+});
 
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   const id = String(info.menuItemId);
