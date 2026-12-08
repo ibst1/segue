@@ -77,6 +77,19 @@
     used most recently wins. When no window has the site, the switch above
     applies, if on. Works on its own.</p>
 
+  <h2>Own window</h2>
+
+  <div class="row">
+    <label for="ownWindow">Addresses that always open in a window of their own</label>
+  </div>
+  <textarea id="ownWindow" rows="4" style="width:100%;font:inherit;padding:4px 6px;box-sizing:border-box"
+    placeholder="mtcmdpgm01.lund.skane.se/scout&#10;*.example.org/report*"></textarea>
+  <p class="help">One per line, with or without <b>https://</b>; matched from the
+    start of the address, <b>*</b> stands for anything. A tab that opens on such
+    an address, or navigates to one, is moved out into a new window, which a
+    window manager can then place, or Glissando show on the other PC. Takes
+    precedence over the two link-catching switches above.</p>
+
   <h2>Window title</h2>
 
   <div class="row">

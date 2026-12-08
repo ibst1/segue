@@ -69,6 +69,12 @@ order follows window ids, not focus order, so two presses take you two windows
 along instead of bouncing between the same pair. Unlike a link sent elsewhere,
 you follow the tab: it is activated and its window raised.
 
+**Addresses that always open in a window of their own** (one per line, with or
+without `https://`, matched from the start, `*` for anything): a tab that opens
+on such an address, or navigates to one, is moved out into a new window. A
+window is what DalSegno can place and Glissando can show on the other PC; a tab
+among others cannot be. It takes precedence over the two link-catching switches.
+
 **Catch links opened from other programs** fixes links from Word or Outlook
 landing in the wrong window. They reach Edge as `msedge.exe <url>` and Chromium
 drops them in whichever window was focused last — nothing chooses it. The tab is

@@ -26,7 +26,8 @@ const DEFAULTS = {
   urlMode: 'off',       // also show the address there: "off" | "host" | "full"
   markPopup: false,     // add "(Popup)" to the title of tabs in popup windows
   catchExternal: false, // move links opened from other programs to quickTarget
-  sameSite: false       // ...or to a window that already has a tab on that site
+  sameSite: false,      // ...or to a window that already has a tab on that site
+  ownWindow: ''         // addresses (one per line) that always get a window of their own
 };
 
 // Options persist across restarts (sync), names do not (session).
@@ -251,6 +252,11 @@ async function openInNamed(name, url, override) {
 //   - catchExternal: the window named as the Alt-click target.
 chrome.tabs.onCreated.addListener(async (tab) => {
   const o = await getOptions();
+  // an address that gets a window of its own is not gathered with its site
+  if (ownWindowMatch(tab.pendingUrl || tab.url || '', o.ownWindow)) {
+    separate(tab);
+    return;
+  }
   const byName = o.catchExternal && o.quickTarget;
   if (!o.sameSite && !byName) return;
   if (tab.openerTabId !== undefined || !tab.active) return;
@@ -276,6 +282,49 @@ chrome.tabs.onCreated.addListener(async (tab) => {
     console.warn('[Segue] could not move external tab:', err);
   }
 });
+
+// ── Own window ──────────────────────────────────────────────────────────────
+// Addresses listed in the options never share a window with other tabs: a tab
+// that opens on one, or navigates to one, is moved out into a new window. A
+// window is what the rest of the desk can handle - DalSegno places it by its
+// title, Glissando shows it on the other PC - while a tab inside a window with
+// others cannot be moved anywhere (Scout, 2026-12-08).
+//
+// A line is an address with or without http(s)://, matched from the start of
+// the tab's address; * stands for anything. Case does not matter.
+function ownWindowMatch(url, list) {
+  if (!list || !/^https?:/i.test(url)) return false;
+  const bare = url.replace(/^https?:\/\//i, '').toLowerCase();
+  for (let line of String(list).split(/\r?\n/)) {
+    line = line.trim().replace(/^https?:\/\//i, '').toLowerCase();
+    if (!line) continue;
+    if (line.includes('*')) {
+      const re = new RegExp('^' + line.split('*')
+        .map(s => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*'));
+      if (re.test(bare)) return true;
+    } else if (bare.startsWith(line)) return true;
+  }
+  return false;
+}
+
+const separating = new Set();   // tab ids being moved out, so a burst of events moves each once
+
+// Move the tab into a window of its own, unless it is alone already or sits in
+// a popup (which has no other tabs by nature).
+async function separate(tab) {
+  if (separating.has(tab.id)) return;
+  separating.add(tab.id);
+  try {
+    const win = await chrome.windows.get(tab.windowId, { populate: true });
+    if (win.type !== 'normal' || (win.tabs || []).length <= 1) return;
+    await chrome.windows.create({ tabId: tab.id, focused: true });
+    console.log('[Segue] own window for', tab.pendingUrl || tab.url);
+  } catch (err) {
+    console.warn('[Segue] could not give the tab its own window:', err);
+  } finally {
+    setTimeout(() => separating.delete(tab.id), 2000);
+  }
+}
 
 // The window that already holds a tab on url's host, or null. The tab's own
 // window wins if it qualifies, so a link already beside its site stays put;
@@ -429,6 +478,8 @@ chrome.tabs.onActivated.addListener(scheduleSync);
 chrome.tabs.onAttached.addListener(scheduleSync);
 chrome.tabs.onDetached.addListener(scheduleSync);
 chrome.tabs.onUpdated.addListener((id, change, tab) => {
+  if (change.url)
+    getOptions().then(o => { if (ownWindowMatch(change.url, o.ownWindow)) separate(tab); });
   if (change.title) scheduleRebuild();
   // a finished navigation means a fresh content script with nothing applied yet
   if (change.status === 'complete') syncTitles();
