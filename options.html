@@ -82,15 +82,26 @@
 
   <h2>A window of their own</h2>
 
-  <textarea id="ownWindows" rows="4" spellcheck="false"
-    placeholder="Scout = mtcmdpgm01.lund.skane.se/onkogenetik/"></textarea>
-  <p class="help">One address per line, optionally preceded by a name and
-    <b>=</b>. A tab whose address starts with one is split off from the window
-    it opened in and kept in a window of its own with the others of that line
-    &mdash; whatever opened it, and also when a tab navigates there. The window
-    is created the first time; popups are left alone. With a name, the window
-    is given it, so with <b>Show the window name in the title bar</b> its title
-    ends in <b>[Name]</b> and a window manager can find and move it.</p>
+  <textarea id="ownWindows" rows="5" spellcheck="false"
+    placeholder="Scout = mtcmdpgm01.lund.skane.se/onkogenetik/&#10;Region = separate: *.skane.se"></textarea>
+  <p class="help">One rule per line: <b>Name = pattern</b>, the name optional.
+    A tab whose address matches is split off from the window it opened in
+    &mdash; whatever opened it, and also when a tab navigates there. Popups are
+    left alone.</p>
+  <p class="help">Patterns, matched against the address without
+    <code>https://</code>:<br>
+    <code>site.se/path/</code> &mdash; addresses that start with this<br>
+    <code>*.site.se</code> &mdash; this domain and all its subdomains, any path<br>
+    <code>intra.*/scout/*</code> &mdash; <b>*</b> stands for anything<br>
+    <code>re:^scout/(case|sample)/</code> &mdash; a regular expression<br>
+    When several match, the most specific (longest) wins.</p>
+  <p class="help">By default the tabs of one line are gathered in one shared
+    window. Write <b>separate:</b> before the pattern
+    (<code>Lab = separate: *.lab.se</code>) to give every such tab a new
+    window of its own instead. With a name, the window is given it, and its
+    title ends in <b>[Name]</b> even with the switch below off, so a window
+    manager (DalSegno) can find and move it. Several lines can have names of
+    their own, and with <b>separate:</b> several windows share one name.</p>
 
   <h2>Window title</h2>
 

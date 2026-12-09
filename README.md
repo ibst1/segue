@@ -87,18 +87,41 @@ focus. If the tab's own window already has the site it stays; among several
 windows the one with the most recently used matching tab wins. With no match,
 *Catch links opened from other programs* applies if it is on.
 
-**A window of their own** takes a list of addresses, one per line, optionally
+**A window of their own** takes a list of rules, one per line, optionally
 named: `Scout = mtcmdpgm01.lund.skane.se/onkogenetik/`. A tab whose address
-starts with one is split off from the window it opened in and gathered with the
-others of that line in a window of their own — whatever opened it (another
+matches is split off from the window it opened in — whatever opened it (another
 program, a link inside the browser, a script), and also when a tab navigates
-there. The window is created the first time and found again afterwards; after a
-restart a window holding only such tabs is adopted. Popups are left alone. With
-a name the window is named like one from the toolbar, so with *Show the window
-name in the title bar* its title ends in `[Scout]`. That is what lets a window
-manager (DalSegno) find the window and move or mirror it as a unit: mixed in
-with other tabs, its title is whatever tab happens to be active. A listed
-address takes precedence over *Keep links from other programs with their site*.
+there. Popups are left alone.
+
+The pattern is matched against the address without its scheme:
+
+| Pattern | Matches |
+| --- | --- |
+| `mtcmdpgm01.lund.skane.se/onkogenetik/` | addresses that start with this |
+| `*.skane.se` | that domain and every subdomain, any path (not `skane.se.example.com`) |
+| `intra.*/scout/*/sample` | `*` stands for anything |
+| `re:^scout/(case\|sample)/` | a regular expression (case-insensitive) |
+
+When several rules match, the most specific (longest, wildcards not counted)
+wins, so a specific rule can sit beside a broad one.
+
+Two modes:
+
+- **Shared** (default): the tabs of a rule are gathered in one window. The
+  window is created the first time and found again afterwards; after a restart
+  a window holding only such tabs is adopted.
+- **Separate**, `Name = separate: pattern`: every matching tab gets a new
+  window of its own. A tab already alone in its window stays.
+
+With a name the window is named like one from the toolbar, and its title ends
+in `[Scout]` even with *Show the window name in the title bar* off. That is
+what lets a window manager (DalSegno) find the window and move or mirror it as
+a unit: mixed in with other tabs, its title is whatever tab happens to be
+active. Any number of rules can have names, and in separate mode several
+windows carry the same name, so one DalSegno rule on `[Name]` catches them
+all. A name you gave a window yourself from the toolbar is not overwritten. A
+matching rule takes precedence over *Keep links from other programs with their
+site*.
 
 ## What it cannot do
 
