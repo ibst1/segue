@@ -89,7 +89,24 @@ function scheduleRebuild() {
   rebuildTimer = setTimeout(rebuild, 250);   // tab titles settle as pages load
 }
 
-async function rebuild() {
+// One rebuild at a time. onInstalled, onStartup and the call at the bottom of
+// this file all fire as the worker starts; two rebuilds interleaved each
+// cleared the menu and then both created the same ids, which logged a
+// "Cannot create item with duplicate id" for every row.
+let rebuildChain = Promise.resolve();
+function rebuild() {
+  rebuildChain = rebuildChain.then(rebuildNow, rebuildNow);
+  return rebuildChain;
+}
+
+function menuItem(props) {
+  chrome.contextMenus.create(props, () => {
+    if (chrome.runtime.lastError)
+      console.warn('[Segue] menu item', props.id, chrome.runtime.lastError.message);
+  });
+}
+
+async function rebuildNow() {
   await chrome.contextMenus.removeAll();
   const [names, options] = await Promise.all([loadNames(), getOptions()]);
   let wins = [];
@@ -116,9 +133,9 @@ async function rebuild() {
   ];
 
   for (const g of groups) {
-    chrome.contextMenus.create({ id: g.id, title: g.title, contexts: g.ctx });
+    menuItem({ id: g.id, title: g.title, contexts: g.ctx });
     for (const w of wins) {
-      chrome.contextMenus.create({
+      menuItem({
         id: `${g.id}:${w.id}`,
         parentId: g.id,
         title: label(w, names, options.showDetails),
@@ -126,11 +143,11 @@ async function rebuild() {
       });
     }
     if (wins.length) {
-      chrome.contextMenus.create({
+      menuItem({
         id: g.id + ':sep', parentId: g.id, type: 'separator', contexts: g.ctx
       });
     }
-    chrome.contextMenus.create({
+    menuItem({
       id: g.id + ':new', parentId: g.id, title: 'New window', contexts: g.ctx
     });
   }
@@ -323,39 +340,113 @@ async function windowWithSite(tab, url) {
 // and also when a tab navigates to such an address.
 const OWN_KEY = 'ownWindows';
 
-// "Name = address" or "address"; the scheme is optional and ignored.
+// One entry per line:
+//
+//   [Name =] [separate:] pattern
+//
+// pattern, matched against the address without its scheme:
+//   mtcmdpgm01.lund.skane.se/onkogenetik/   starts with this (as before)
+//   *.skane.se                              this domain and every subdomain,
+//                                           any path
+//   intra.*/scout/*/sample                  * stands for anything
+//   re:^scout/(case|sample)/                a regular expression
+//
+// "separate:" gives every matching tab a window of its own instead of
+// gathering them in one shared window. Either way a name is given to the
+// window(s), so several windows can carry the same name and several entries
+// can each have theirs.
 function parseOwnWindows(text) {
   const out = [];
   for (const raw of String(text || '').split(/\r?\n/)) {
     const line = raw.trim();
     if (!line || line.startsWith('#')) continue;
     const eq = line.indexOf('=');
-    // "=" inside an address (a query) is not a name: names come first and
-    // contain no "/" or "."
-    let name = '', addr = line;
-    if (eq > 0 && !/[/.]/.test(line.slice(0, eq))) {
+    // "=" inside an address (a query) or a regex is not a name: names come
+    // first and contain no "/", "." or ":"
+    let name = '', spec = line;
+    if (eq > 0 && !/[/.:]/.test(line.slice(0, eq))) {
       name = line.slice(0, eq).trim();
-      addr = line.slice(eq + 1).trim();
+      spec = line.slice(eq + 1).trim();
     }
-    addr = addr.replace(/^https?:\/\//i, '').toLowerCase();
-    if (addr) out.push({ key: addr, name, prefix: addr });
+    let separate = false;
+    const sep = /^separate:\s*/i.exec(spec);
+    if (sep) { separate = true; spec = spec.slice(sep[0].length); }
+    const m = makeMatcher(spec);
+    if (m) out.push({ key: (separate ? 'separate:' : '') + m.key, name, separate,
+                      test: m.test, weight: m.weight });
   }
   return out;
+}
+
+function globToRegex(glob) {
+  let src = '^';
+  let rest = glob;
+  // a leading "*." is "this domain or any subdomain of it", not "anything"
+  if (rest.startsWith('*.')) { src += '(?:[^/?#]*\\.)?'; rest = rest.slice(2); }
+  src += rest.split('*').map(s => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*');
+  // a bare host ends at the host: *.skane.se must not match skane.se.example.com
+  if (!/[/?#]/.test(rest)) src += '(?=[/:?#]|$)';
+  return new RegExp(src);
+}
+
+function makeMatcher(spec) {
+  spec = spec.trim();
+  if (!spec) return null;
+  if (/^re:/i.test(spec)) {
+    const src = spec.slice(3).trim();
+    try {
+      const re = new RegExp(src, 'i');
+      return { key: 're:' + src, test: u => re.test(u), weight: src.length };
+    } catch (err) {
+      console.warn('[Segue] bad regular expression in "A window of their own":', src, err);
+      return null;
+    }
+  }
+  const addr = spec.replace(/^https?:\/\//i, '').toLowerCase();
+  if (!addr) return null;
+  if (addr.includes('*')) {
+    const re = globToRegex(addr);
+    // wildcards are less specific than the same length of plain text
+    return { key: addr, test: u => re.test(u), weight: addr.replace(/\*/g, '').length };
+  }
+  return { key: addr, test: u => prefixMatch(addr, u), weight: addr.length };
+}
+
+// "Starts with", forgiving in the two ways intranet addresses differ from what
+// gets copied out of the address bar:
+//   - the same server by its short name: a rule on mtlucmds1.lund.skane.se
+//     also matches http://mtlucmds1/... (and the reverse)
+//   - a path written with a closing "/" also matches without it, so
+//     .../coyote3/ matches .../coyote3 and .../coyote3?sample=1
+function prefixMatch(addr, u) {
+  if (u.startsWith(addr)) return true;
+  const split = x => { const i = x.search(/[/?#]/); return i < 0 ? [x, ''] : [x.slice(0, i), x.slice(i)]; };
+  const [aHost, aRest] = split(addr);
+  const [uHost, uRest] = split(u);
+  const short = h => h.replace(/^([^.:]+)\.[^:]*/, '$1');   // drop the domain, keep a port
+  if (aHost !== uHost && short(aHost) !== short(uHost)) return false;
+  if (aHost !== uHost && aHost.includes('.') && uHost.includes('.')) return false;
+  if (uRest.startsWith(aRest)) return true;
+  if (aRest.endsWith('/')) {
+    const stem = aRest.slice(0, -1);
+    return uRest.startsWith(stem) && /^(?:$|[/?#])/.test(uRest.slice(stem.length));
+  }
+  return false;
 }
 
 function bareUrl(url) {
   return String(url || '').replace(/^https?:\/\//i, '').toLowerCase();
 }
 
-// The entry a url belongs to, or null. The longest prefix wins, so a specific
-// entry can sit beside a broad one.
+// The entry a url belongs to, or null. The most specific (longest) pattern
+// wins, so a specific entry can sit beside a broad one; on a tie the earlier
+// line.
 function ownEntryFor(o, url) {
   if (!/^https?:/i.test(url || '')) return null;
   const u = bareUrl(url);
   let best = null;
   for (const e of parseOwnWindows(o.ownWindows))
-    if (u.startsWith(e.prefix) && (!best || e.prefix.length > best.prefix.length))
-      best = e;
+    if (e.test(u) && (!best || e.weight > best.weight)) best = e;
   return best;
 }
 
@@ -397,14 +488,38 @@ async function ownWindowOf(entry, o, exceptTabId) {
   return null;
 }
 
+// Windows named by an entry here, windowId -> name. Their name reaches the
+// title bar even with "Show the window name in the title bar" off: being
+// findable from outside (DalSegno) is the point of naming them.
+const OWN_TAGGED_KEY = 'ownTagged';
+
+async function loadTagged() {
+  try { return (await chrome.storage.session.get(OWN_TAGGED_KEY))[OWN_TAGGED_KEY] || {}; }
+  catch { return {}; }
+}
+
+async function tagOwnWindow(entry, windowId) {
+  if (!entry.name) return;
+  const [names, tagged] = await Promise.all([loadNames(), loadTagged()]);
+  const id = String(windowId);
+  // a name you gave the window yourself stays; one an entry gave it follows
+  // the entry (a separate window navigating to another entry's address)
+  if (names[id] && names[id] !== tagged[id]) return;
+  if (names[id] === entry.name && tagged[id] === entry.name) return;
+  tagged[id] = entry.name;
+  await chrome.storage.session.set({ [OWN_TAGGED_KEY]: tagged });
+  await setName(windowId, entry.name);
+}
+
 async function claimOwnWindow(entry, windowId) {
-  const map = await loadOwn();
-  map[entry.key] = windowId;
-  await saveOwn(map);
-  if (entry.name) {
-    const names = await loadNames();
-    if (!names[String(windowId)]) await setName(windowId, entry.name);
+  if (!entry.separate) {
+    const map = await loadOwn();
+    if (map[entry.key] !== windowId) {
+      map[entry.key] = windowId;
+      await saveOwn(map);
+    }
   }
+  await tagOwnWindow(entry, windowId);
 }
 
 const ownBusy = new Set();   // tabs being moved: their own events must not recurse
@@ -422,14 +537,29 @@ async function gatherOwn(tab, url) {
 
   ownBusy.add(tab.id);
   try {
+    const follow = !!tab.active;
+    const alone = (here.tabs || []).length === 1;
+
+    if (entry.separate) {
+      // every tab its own window: one alone in its window is there already
+      if (alone) { await claimOwnWindow(entry, here.id); return; }
+      const win = await chrome.windows.create({ tabId: tab.id, focused: follow });
+      await claimOwnWindow(entry, win.id);
+      console.log('[Segue] separate window for', entry.key, '-> new window', win.id);
+      return;
+    }
+
     const target = await ownWindowOf(entry, o, tab.id);
-    if (target === tab.windowId) return;
-    // a window of its own already: this one, if nothing else is in it
-    if (target === null && (here.tabs || []).length === 1) {
+    if (target === tab.windowId) {
+      // adopted after a restart, say: make sure it carries its name again
       await claimOwnWindow(entry, here.id);
       return;
     }
-    const follow = !!tab.active;
+    // a window of its own already: this one, if nothing else is in it
+    if (target === null && alone) {
+      await claimOwnWindow(entry, here.id);
+      return;
+    }
     if (target === null) {
       const win = await chrome.windows.create({ tabId: tab.id, focused: follow });
       await claimOwnWindow(entry, win.id);
@@ -472,6 +602,31 @@ chrome.windows.onRemoved.addListener(async (windowId) => {
   for (const k of Object.keys(map))
     if (map[k] === windowId) { delete map[k]; changed = true; }
   if (changed) await saveOwn(map);
+  const tagged = await loadTagged();
+  if (tagged[String(windowId)] !== undefined) {
+    delete tagged[String(windowId)];
+    await chrome.storage.session.set({ [OWN_TAGGED_KEY]: tagged });
+  }
+});
+
+// After a restart window ids and names are gone, and restored tabs may not
+// all pass through onCreated while the service worker wakes. Walk them once,
+// so windows of their own are found and named again.
+async function sweepOwn() {
+  const o = await getOptions();
+  if (!parseOwnWindows(o.ownWindows).length) return;
+  let tabs = [];
+  try { tabs = await chrome.tabs.query({ windowType: 'normal' }); } catch { return; }
+  for (const t of tabs) queueGather(t.id, t.pendingUrl || t.url || '');
+}
+chrome.runtime.onStartup.addListener(sweepOwn);
+// a rule just added or changed applies to the tabs already open, not only to
+// the next one: otherwise nothing seems to happen until a tab navigates
+chrome.storage.sync.onChanged.addListener((changes) => {
+  if (changes.ownWindows) {
+    console.log('[Segue] rules for windows of their own changed; sorting open tabs');
+    sweepOwn();
+  }
 });
 
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
@@ -521,8 +676,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         try { popup = (await chrome.windows.get(id)).type === 'popup'; }
         catch { /* window gone already */ }
       }
+      const tagged = await loadTagged();
       sendResponse({
-        name: o.mirrorTitle && id ? (names[String(id)] || '') : '',
+        name: id ? titleName(o, names, tagged, id) : '',
         urlMode: o.mirrorTitle ? o.urlMode : 'off',
         popup
       });
@@ -558,8 +714,16 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 // the tab is shown, at the cost of the name appearing on each tab in the strip
 // - which is why it goes at the END of the title, where a narrow or vertical
 // tab list truncates it away and leaves the page title readable.
+// The name a window's tab titles end in: every name with the title switch on,
+// and without it still the names that "A window of their own" gave.
+function titleName(o, names, tagged, windowId) {
+  const n = names[String(windowId)] || '';
+  if (o.mirrorTitle) return n;
+  return n && tagged[String(windowId)] === n ? n : '';
+}
+
 async function syncTitles() {
-  const [names, o] = await Promise.all([loadNames(), getOptions()]);
+  const [names, o, tagged] = await Promise.all([loadNames(), getOptions(), loadTagged()]);
   // Popups are included so that they can be marked as such. Windows are
   // queried rather than tabs because a tab does not say what kind of window
   // holds it.
@@ -574,7 +738,7 @@ async function syncTitles() {
     // The URL is shown independently of whether the window has a name, but
     // both are governed by the same master switch. The popup mark has a
     // switch of its own.
-    const name = o.mirrorTitle ? (names[String(w.id)] || '') : '';
+    const name = titleName(o, names, tagged, w.id);
     const urlMode = o.mirrorTitle ? o.urlMode : 'off';
     const popup = !!o.markPopup && w.type === 'popup';
     for (const t of w.tabs || []) {

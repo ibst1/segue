@@ -50,3 +50,19 @@ function flash(text) {
   el('ownWindows').addEventListener('change', save);
   el('ownWindows').addEventListener('blur', save);
 })();
+
+// Loaded unpacked, the options page is read from the folder each time it
+// opens, but the background script is the one Edge loaded last: after a git
+// pull the page shows new settings that nothing acts on. Say so.
+(async () => {
+  try {
+    const running = chrome.runtime.getManifest().version;
+    const disk = (await (await fetch('manifest.json', { cache: 'no-store' })).json()).version;
+    if (disk && disk !== running) {
+      el('staleRun').textContent = running;
+      el('staleDisk').textContent = disk;
+      el('stale').hidden = false;
+      el('reloadNow').addEventListener('click', () => chrome.runtime.reload());
+    }
+  } catch { /* packed or unreadable: nothing to compare */ }
+})();
