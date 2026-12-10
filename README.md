@@ -97,7 +97,7 @@ The pattern is matched against the address without its scheme:
 
 | Pattern | Matches |
 | --- | --- |
-| `mtcmdpgm01.lund.skane.se/onkogenetik/` | addresses that start with this |
+| `mtcmdpgm01.lund.skane.se/onkogenetik/` | addresses that start with this; also the server's short name (`mtcmdpgm01/onkogenetik/`) and the path without its closing `/` |
 | `*.skane.se` | that domain and every subdomain, any path (not `skane.se.example.com`) |
 | `intra.*/scout/*/sample` | `*` stands for anything |
 | `re:^scout/(case\|sample)/` | a regular expression (case-insensitive) |

@@ -392,7 +392,29 @@ function makeMatcher(spec) {
     // wildcards are less specific than the same length of plain text
     return { key: addr, test: u => re.test(u), weight: addr.replace(/\*/g, '').length };
   }
-  return { key: addr, test: u => u.startsWith(addr), weight: addr.length };
+  return { key: addr, test: u => prefixMatch(addr, u), weight: addr.length };
+}
+
+// "Starts with", forgiving in the two ways intranet addresses differ from what
+// gets copied out of the address bar:
+//   - the same server by its short name: a rule on mtlucmds1.lund.skane.se
+//     also matches http://mtlucmds1/... (and the reverse)
+//   - a path written with a closing "/" also matches without it, so
+//     .../coyote3/ matches .../coyote3 and .../coyote3?sample=1
+function prefixMatch(addr, u) {
+  if (u.startsWith(addr)) return true;
+  const split = x => { const i = x.search(/[/?#]/); return i < 0 ? [x, ''] : [x.slice(0, i), x.slice(i)]; };
+  const [aHost, aRest] = split(addr);
+  const [uHost, uRest] = split(u);
+  const short = h => h.replace(/^([^.:]+)\.[^:]*/, '$1');   // drop the domain, keep a port
+  if (aHost !== uHost && short(aHost) !== short(uHost)) return false;
+  if (aHost !== uHost && aHost.includes('.') && uHost.includes('.')) return false;
+  if (uRest.startsWith(aRest)) return true;
+  if (aRest.endsWith('/')) {
+    const stem = aRest.slice(0, -1);
+    return uRest.startsWith(stem) && /^(?:$|[/?#])/.test(uRest.slice(stem.length));
+  }
+  return false;
 }
 
 function bareUrl(url) {
