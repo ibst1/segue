@@ -22,11 +22,17 @@
     textarea { width: 100%; box-sizing: border-box; font: 12.5px Consolas, monospace;
       padding: 4px 6px; background: #141414; color: #e6e6e6;
       border: 1px solid #3a3a3a; border-radius: 3px; margin: 0 0 4px; }
+    #stale button { font: inherit; margin-left: 6px; }
     #saved { font-size: 11px; color: #6ea86e; height: 14px; margin-top: 10px; }
   </style>
 </head>
 <body>
   <h1>Segue</h1>
+  <p id="stale" class="help" hidden style="color:#e0b050">The browser is still
+    running Segue <b id="staleRun"></b>, but this folder holds
+    <b id="staleDisk"></b>. Until it is reloaded, the new settings are shown
+    here but not acted on.
+    <button id="reloadNow">Reload Segue</button></p>
   <p class="help">What happens by default when a link is sent to another
     window. The menu's second entry, <b>and switch to it</b>, overrides both of
     these for a single click, and Alt+Shift-click inverts them.</p>

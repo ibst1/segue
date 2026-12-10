@@ -89,7 +89,24 @@ function scheduleRebuild() {
   rebuildTimer = setTimeout(rebuild, 250);   // tab titles settle as pages load
 }
 
-async function rebuild() {
+// One rebuild at a time. onInstalled, onStartup and the call at the bottom of
+// this file all fire as the worker starts; two rebuilds interleaved each
+// cleared the menu and then both created the same ids, which logged a
+// "Cannot create item with duplicate id" for every row.
+let rebuildChain = Promise.resolve();
+function rebuild() {
+  rebuildChain = rebuildChain.then(rebuildNow, rebuildNow);
+  return rebuildChain;
+}
+
+function menuItem(props) {
+  chrome.contextMenus.create(props, () => {
+    if (chrome.runtime.lastError)
+      console.warn('[Segue] menu item', props.id, chrome.runtime.lastError.message);
+  });
+}
+
+async function rebuildNow() {
   await chrome.contextMenus.removeAll();
   const [names, options] = await Promise.all([loadNames(), getOptions()]);
   let wins = [];
@@ -116,9 +133,9 @@ async function rebuild() {
   ];
 
   for (const g of groups) {
-    chrome.contextMenus.create({ id: g.id, title: g.title, contexts: g.ctx });
+    menuItem({ id: g.id, title: g.title, contexts: g.ctx });
     for (const w of wins) {
-      chrome.contextMenus.create({
+      menuItem({
         id: `${g.id}:${w.id}`,
         parentId: g.id,
         title: label(w, names, options.showDetails),
@@ -126,11 +143,11 @@ async function rebuild() {
       });
     }
     if (wins.length) {
-      chrome.contextMenus.create({
+      menuItem({
         id: g.id + ':sep', parentId: g.id, type: 'separator', contexts: g.ctx
       });
     }
-    chrome.contextMenus.create({
+    menuItem({
       id: g.id + ':new', parentId: g.id, title: 'New window', contexts: g.ctx
     });
   }
