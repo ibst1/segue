@@ -603,6 +603,14 @@ async function sweepOwn() {
   for (const t of tabs) queueGather(t.id, t.pendingUrl || t.url || '');
 }
 chrome.runtime.onStartup.addListener(sweepOwn);
+// a rule just added or changed applies to the tabs already open, not only to
+// the next one: otherwise nothing seems to happen until a tab navigates
+chrome.storage.sync.onChanged.addListener((changes) => {
+  if (changes.ownWindows) {
+    console.log('[Segue] rules for windows of their own changed; sorting open tabs');
+    sweepOwn();
+  }
+});
 
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   const id = String(info.menuItemId);
